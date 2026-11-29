@@ -1,37 +1,94 @@
 import "./styles.css";
-
-type BoardTheme = "titan" | "classic" | "glass" | "marble";
+import { ChessBoard3D, type RenderPiece } from "./game/chess-board-3d";
+import type { PieceType } from "./game/piece-geometry";
+import { loadGame } from "./game/game-store";
+import {
+  getPreferences,
+  subscribeToPreferences,
+  TIME_CONTROLS,
+  updatePreferences,
+} from "./game/settings";
+import { isBoardTheme, THEMES, THEME_ORDER, type BoardTheme } from "./game/themes";
 
 function requireElement<T extends Element>(element: T | null, description: string): T {
   if (!element) throw new Error(`The ${description} is missing.`);
   return element;
 }
 
-function isBoardTheme(theme: string | null): theme is BoardTheme {
-  return theme === "titan" || theme === "classic" || theme === "glass" || theme === "marble";
-}
+const BACK_RANK: PieceType[] = ["r", "n", "b", "q", "k", "b", "n", "r"];
+const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"] as const;
+
+const START_POSITION: RenderPiece[] = FILES.flatMap((file, index) => [
+  { square: `${file}2` as RenderPiece["square"], type: "p", color: "w" },
+  { square: `${file}7` as RenderPiece["square"], type: "p", color: "b" },
+  { square: `${file}1` as RenderPiece["square"], type: BACK_RANK[index], color: "w" },
+  { square: `${file}8` as RenderPiece["square"], type: BACK_RANK[index], color: "b" },
+]);
 
 const app = requireElement(document.querySelector<HTMLElement>("#app"), "application root");
 
 app.innerHTML = `
   <main class="app-shell">
-    <section class="welcome-panel" data-welcome aria-labelledby="app-title">
-      <div class="menu-copy">
-        <p class="eyebrow">Chess Titan Reborn · Early beta</p>
-        <h1 id="app-title">A timeless game, remade for the web.</h1>
-        <p class="intro">Take a seat at the table. Play pass-and-play or challenge the bundled Stockfish engine, right in your browser.</p>
+    <section class="menu-screen" data-menu>
+      <header class="site-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">CT</span>
+          <span class="brand-name">Chess Titan Reborn</span>
+        </div>
+        <nav class="site-links" aria-label="Site">
+          <button type="button" data-open-credits>Credits</button>
+          <button type="button" data-open-settings>Settings</button>
+        </nav>
+      </header>
+
+      <div class="menu-grid">
+        <div class="menu-copy">
+          <p class="eyebrow">Chess Titans, rebuilt for the browser</p>
+          <h1>The table is set.<br><span>Take your seat.</span></h1>
+          <p class="intro">
+            A real 3D board on a glass table, four hand-built finishes, and a bundled chess engine that
+            plays right here on your device. No account, no server, no download.
+          </p>
+          <div class="menu-actions">
+            <button class="primary-action" type="button" data-continue hidden>Continue game</button>
+            <button class="secondary-action" type="button" data-play-computer>Play the computer</button>
+            <button class="secondary-action" type="button" data-play-local>Two players</button>
+          </div>
+          <p class="loading-status" data-loading-status aria-live="polite"></p>
+
+          <div class="finish-block">
+            <p class="finish-title">Board finish</p>
+            <div class="finish-picker" data-finish-picker role="group" aria-label="Board finish"></div>
+            <p class="finish-note" data-finish-note></p>
+          </div>
+        </div>
+
+        <div class="showcase">
+          <div class="showcase-board" data-showcase aria-hidden="true"></div>
+          <p class="showcase-caption" data-showcase-caption></p>
+        </div>
       </div>
-      <nav class="main-menu" aria-label="Main menu">
-        <button class="primary-action menu-action" type="button" data-open-local>Play local game</button>
-        <button class="secondary-action menu-action" type="button" data-open-computer>Play vs computer</button>
-        <button class="secondary-action menu-action" type="button" data-open-settings>Settings</button>
-        <button class="secondary-action menu-action" type="button" data-open-credits>Credits</button>
-      </nav>
-      <p class="menu-note">Early beta — still in development. Board and controls are ready to try; feedback helps shape what comes next.</p>
-      <p class="loading-status" data-loading-status aria-live="polite"></p>
-      <footer class="site-credit">© 2026 jakariatanjim-svg</footer>
+
+      <ul class="feature-strip">
+        <li>
+          <strong>Four finishes</strong>
+          ReMaster glass, Classic Titans, marble and gold.
+        </li>
+        <li>
+          <strong>Four strengths</strong>
+          From a relaxed Casual game to full-strength Master.
+        </li>
+        <li>
+          <strong>Keeps your seat</strong>
+          Board, clocks and unfinished games stay on this device.
+        </li>
+      </ul>
+
+      <footer class="site-credit">© 2026 jakariatanjim-svg · GNU GPL v3.0</footer>
     </section>
+
     <section class="game-viewport" data-game-viewport aria-label="Chess game" hidden></section>
+
     <dialog class="app-dialog" data-settings-dialog aria-labelledby="settings-title">
       <div class="dialog-content">
         <p class="eyebrow">Preferences</p>
@@ -39,166 +96,166 @@ app.innerHTML = `
         <label class="setting-control" for="board-theme">
           Board finish
           <select id="board-theme" data-board-theme>
-            <option value="titan">Titan Signature · Default</option>
-            <option value="classic">Classic Matte</option>
-            <option value="glass">Reborn Glass</option>
-            <option value="marble">Royal Marble</option>
-          </select>
-        </label>
-        <label class="setting-control" for="player-color">
-          Your side (computer games)
-          <select id="player-color" data-player-color>
-            <option value="w">White</option>
-            <option value="b">Black</option>
-          </select>
-        </label>
-        <label class="setting-control" for="engine-depth">
-          Computer strength
-          <select id="engine-depth" data-engine-depth>
-            <option value="5">Casual</option>
-            <option value="9">Club</option>
-            <option value="13">Strong</option>
+            ${THEME_ORDER.map((theme) => `<option value="${theme}">${THEMES[theme].label}</option>`).join("")}
           </select>
         </label>
         <label class="toggle-control">
           <input type="checkbox" data-keep-free-view />
           <span>Keep the adjusted view after dragging</span>
         </label>
-        <p class="dialog-note">Board, view, and computer preferences are saved on this device. Side and strength apply to new computer games launched from the menu.</p>
-        <p class="dialog-note">Right-drag rotates the board; with view retention off, it returns to the current player's angle. Mouse-wheel zoom is disabled.</p>
+        <label class="toggle-control">
+          <input type="checkbox" data-rotate-local />
+          <span>Turn the board to the next player in two-player games</span>
+        </label>
+        <p class="dialog-note">
+          Defaults for a new game: ${TIME_CONTROLS.map((control) => control.label).join(", ")}. Clocks and
+          strength are chosen when a game starts.
+        </p>
+        <p class="dialog-note">Drag with the mouse or one finger to turn the board. Mouse-wheel zoom is disabled.</p>
         <button class="primary-action" type="button" data-close-settings>Done</button>
       </div>
     </dialog>
+
     <dialog class="app-dialog" data-credits-dialog aria-labelledby="credits-title">
       <div class="dialog-content">
         <p class="eyebrow">The people and tools behind the board</p>
         <h2 id="credits-title">Credits</h2>
         <p class="credit-line"><strong>Chess Titan Reborn</strong><br>© 2026 jakariatanjim-svg</p>
-        <p class="credit-line"><strong>Chess rules</strong><br>chess.js</p>
-        <p class="credit-line"><strong>3D graphics</strong><br>Three.js</p>
-        <p class="credit-line"><strong>Computer engine</strong><br>Bundled Stockfish 19 Lite runs locally in your browser; it does not use a game server.</p>
+        <p class="credit-line"><strong>Chess rules</strong><br>chess.js (BSD-2-Clause)</p>
+        <p class="credit-line"><strong>3D graphics</strong><br>Three.js (MIT)</p>
+        <p class="credit-line"><strong>Computer engine</strong><br>Stockfish 19 Lite runs locally in your browser (GPLv3).</p>
+        <p class="credit-line"><strong>Project license</strong><br>GNU GPL v3.0 only. See the COPYRIGHT and LICENSE files in the repository.</p>
         <button class="primary-action" type="button" data-close-credits>Close</button>
       </div>
     </dialog>
   </main>
 `;
 
-const welcome = requireElement(app.querySelector<HTMLElement>("[data-welcome]"), "welcome panel");
-const localGameButton = requireElement(app.querySelector<HTMLButtonElement>("[data-open-local]"), "local game button");
-const computerGameButton = requireElement(app.querySelector<HTMLButtonElement>("[data-open-computer]"), "computer game button");
-const status = requireElement(app.querySelector<HTMLElement>("[data-loading-status]"), "loading status");
+const menu = requireElement(app.querySelector<HTMLElement>("[data-menu]"), "main menu");
 const viewport = requireElement(app.querySelector<HTMLElement>("[data-game-viewport]"), "game viewport");
+const showcaseElement = requireElement(app.querySelector<HTMLElement>("[data-showcase]"), "showcase board");
+const showcaseCaption = requireElement(app.querySelector<HTMLElement>("[data-showcase-caption]"), "showcase caption");
+const finishNote = requireElement(app.querySelector<HTMLElement>("[data-finish-note]"), "finish note");
+const finishPicker = requireElement(app.querySelector<HTMLElement>("[data-finish-picker]"), "finish picker");
+const status = requireElement(app.querySelector<HTMLElement>("[data-loading-status]"), "loading status");
+const continueButton = requireElement(app.querySelector<HTMLButtonElement>("[data-continue]"), "continue button");
 const settingsDialog = requireElement(app.querySelector<HTMLDialogElement>("[data-settings-dialog]"), "settings dialog");
 const creditsDialog = requireElement(app.querySelector<HTMLDialogElement>("[data-credits-dialog]"), "credits dialog");
 const themeSelect = requireElement(app.querySelector<HTMLSelectElement>("[data-board-theme]"), "board theme selector");
-const playerColorSelect = requireElement(app.querySelector<HTMLSelectElement>("[data-player-color]"), "player color selector");
-const engineDepthSelect = requireElement(app.querySelector<HTMLSelectElement>("[data-engine-depth]"), "engine strength selector");
-const keepFreeViewInput = requireElement(app.querySelector<HTMLInputElement>("[data-keep-free-view]"), "free-view setting");
+const keepFreeViewInput = requireElement(app.querySelector<HTMLInputElement>("[data-keep-free-view]"), "free view setting");
+const rotateLocalInput = requireElement(app.querySelector<HTMLInputElement>("[data-rotate-local]"), "rotate local setting");
 
-type GameMode = "local" | "computer";
-type PlayerColor = "w" | "b";
-
-let currentTheme: BoardTheme = "titan";
-let keepFreeView = false;
-let playerColor: PlayerColor = "w";
-let engineDepth = 9;
+let showcase: ChessBoard3D | null = null;
 let disposeGame: (() => void) | null = null;
+let launching = false;
 
-try {
-  const savedTheme = localStorage.getItem("chess-titan-board-theme");
-  const savedColor = localStorage.getItem("chess-titan-player-color");
-  const savedDepth = localStorage.getItem("chess-titan-engine-depth");
-  currentTheme = savedTheme === "glass" || savedTheme === "marble" ? savedTheme : "titan";
-  keepFreeView = localStorage.getItem("chess-titan-keep-free-view") === "true";
-  playerColor = savedColor === "b" ? "b" : "w";
-  engineDepth = [5, 9, 13].includes(Number(savedDepth)) ? Number(savedDepth) : 9;
-} catch {
-  currentTheme = "titan";
-  keepFreeView = false;
-  playerColor = "w";
-  engineDepth = 9;
+const finishButtons = new Map<BoardTheme, HTMLButtonElement>();
+for (const theme of THEME_ORDER) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "finish-chip";
+  button.dataset.theme = theme;
+  button.innerHTML = `<span class="finish-swatch" aria-hidden="true"></span><span>${THEMES[theme].label}</span>`;
+  finishPicker.append(button);
+  finishButtons.set(theme, button);
 }
-themeSelect.value = currentTheme;
-playerColorSelect.value = playerColor;
-engineDepthSelect.value = String(engineDepth);
-keepFreeViewInput.checked = keepFreeView;
 
-const saveTheme = (theme: BoardTheme): void => {
-  currentTheme = theme;
-  try {
-    localStorage.setItem("chess-titan-board-theme", theme);
-  } catch {
-    // Keep the selected finish for the current session if storage is unavailable.
+function syncPreferences(): void {
+  const preferences = getPreferences();
+  themeSelect.value = preferences.theme;
+  keepFreeViewInput.checked = preferences.keepFreeView;
+  rotateLocalInput.checked = preferences.rotateLocalBoard;
+  for (const [theme, button] of finishButtons) {
+    button.setAttribute("aria-pressed", String(theme === preferences.theme));
   }
-  window.dispatchEvent(new CustomEvent<BoardTheme>("chess-board-theme-change", { detail: theme }));
-};
+  const spec = THEMES[preferences.theme];
+  showcaseCaption.textContent = spec.tagline;
+  finishNote.textContent = `${spec.label} — ${spec.tagline}.`;
+}
 
-themeSelect.addEventListener("change", () => {
-  saveTheme(isBoardTheme(themeSelect.value) ? themeSelect.value : "titan");
-});
+function mountShowcase(): void {
+  if (showcase) return;
+  const preferences = getPreferences();
+  showcase = new ChessBoard3D(showcaseElement, {
+    theme: preferences.theme,
+    keepFreeView: true,
+    interactive: false,
+    autoRotate: true,
+  });
+  showcase.setPosition(START_POSITION);
+  showcase.setCapturedPieces([]);
+  showcase.setHighlights(null, [], null, null, null);
+}
 
-playerColorSelect.addEventListener("change", () => {
-  playerColor = playerColorSelect.value === "b" ? "b" : "w";
-  try {
-    localStorage.setItem("chess-titan-player-color", playerColor);
-  } catch {
-    // Keep the preference for the current session if storage is unavailable.
+function unmountShowcase(): void {
+  showcase?.dispose();
+  showcase = null;
+}
+
+function refreshContinue(): void {
+  const saved = loadGame();
+  continueButton.hidden = saved === null;
+  if (saved) {
+    const label = saved.mode === "computer" ? "Continue vs computer" : "Continue two-player game";
+    continueButton.textContent = label;
   }
-});
+}
 
-engineDepthSelect.addEventListener("change", () => {
-  const selectedDepth = Number(engineDepthSelect.value);
-  engineDepth = [5, 9, 13].includes(selectedDepth) ? selectedDepth : 9;
-  try {
-    localStorage.setItem("chess-titan-engine-depth", String(engineDepth));
-  } catch {
-    // Keep the preference for the current session if storage is unavailable.
-  }
-});
-
-keepFreeViewInput.addEventListener("change", () => {
-  keepFreeView = keepFreeViewInput.checked;
-  try {
-    localStorage.setItem("chess-titan-keep-free-view", String(keepFreeView));
-  } catch {
-    // Keep the preference for the current session if storage is unavailable.
-  }
-  window.dispatchEvent(new CustomEvent<boolean>("chess-free-view-setting-change", { detail: keepFreeView }));
-});
-
-async function launchGame(mode: GameMode): Promise<void> {
-  localGameButton.disabled = true;
-  computerGameButton.disabled = true;
-  status.textContent = mode === "computer" ? "Loading Stockfish…" : "Setting the table…";
-
+async function launchGame(resume: boolean): Promise<void> {
+  if (launching) return;
+  launching = true;
+  status.textContent = "Setting the table…";
+  const saved = resume ? loadGame() : null;
   try {
     const { mountChessGame } = await import("./game/chess-game");
-    disposeGame = mountChessGame(viewport, {
-      initialTheme: currentTheme,
-      keepFreeView,
-      mode,
-      playerColor,
-      engineDepth,
-    });
-    welcome.hidden = true;
+    unmountShowcase();
+    menu.hidden = true;
     viewport.hidden = false;
-    status.textContent = "";
     app.classList.add("is-playing");
+    disposeGame = mountChessGame(viewport, { resume: saved });
+    status.textContent = "";
   } catch {
-    status.textContent = "The game could not be opened. Please check WebGL support and try again.";
-    localGameButton.disabled = false;
-    computerGameButton.disabled = false;
+    menu.hidden = false;
+    viewport.hidden = true;
+    app.classList.remove("is-playing");
+    status.textContent = "The game could not be opened. Please check that WebGL is enabled and try again.";
+    mountShowcase();
+  } finally {
+    launching = false;
   }
+}
+
+function returnToMenu(): void {
+  disposeGame?.();
+  disposeGame = null;
+  viewport.hidden = true;
+  menu.hidden = false;
+  app.classList.remove("is-playing");
+  status.textContent = "";
+  mountShowcase();
+  refreshContinue();
 }
 
 app.addEventListener("click", (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
 
-  if (target.closest("[data-open-local]")) {
-    void launchGame("local");
-  } else if (target.closest("[data-open-computer]")) {
-    void launchGame("computer");
+  const finishChip = target.closest<HTMLButtonElement>(".finish-chip");
+  if (finishChip?.dataset.theme && isBoardTheme(finishChip.dataset.theme)) {
+    updatePreferences({ theme: finishChip.dataset.theme });
+    return;
+  }
+
+  if (target.closest("[data-play-computer]")) {
+    updatePreferences({ mode: "computer" });
+    void launchGame(false);
+  } else if (target.closest("[data-play-local]")) {
+    updatePreferences({ mode: "local" });
+    void launchGame(false);
+  } else if (target.closest("[data-continue]")) {
+    void launchGame(true);
+  } else if (target.closest("[data-back-to-menu]")) {
+    returnToMenu();
   } else if (target.closest("[data-open-settings]")) {
     if (!settingsDialog.open) settingsDialog.showModal();
   } else if (target.closest("[data-open-credits]")) {
@@ -207,14 +264,26 @@ app.addEventListener("click", (event) => {
     settingsDialog.close();
   } else if (target.closest("[data-close-credits]")) {
     creditsDialog.close();
-  } else if (target.closest("[data-back-to-menu]")) {
-    disposeGame?.();
-    disposeGame = null;
-    viewport.hidden = true;
-    welcome.hidden = false;
-    localGameButton.disabled = false;
-    computerGameButton.disabled = false;
-    status.textContent = "";
-    app.classList.remove("is-playing");
   }
 });
+
+themeSelect.addEventListener("change", () => {
+  if (isBoardTheme(themeSelect.value)) updatePreferences({ theme: themeSelect.value });
+});
+
+keepFreeViewInput.addEventListener("change", () => {
+  updatePreferences({ keepFreeView: keepFreeViewInput.checked });
+});
+
+rotateLocalInput.addEventListener("change", () => {
+  updatePreferences({ rotateLocalBoard: rotateLocalInput.checked });
+});
+
+subscribeToPreferences((preferences) => {
+  syncPreferences();
+  showcase?.setTheme(preferences.theme);
+});
+
+syncPreferences();
+refreshContinue();
+mountShowcase();

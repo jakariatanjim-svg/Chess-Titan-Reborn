@@ -1,5 +1,8 @@
+# Chess Titan Reborn — security and caching rules for Cloudflare Pages.
+# Hashed build assets are immutable; the HTML entry must always be revalidated so
+# visitors pick up a fresh build.
 /*
-  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'self'
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'self'
   Cross-Origin-Resource-Policy: same-origin
   Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=(), usb=()
   Referrer-Policy: strict-origin-when-cross-origin
@@ -12,8 +15,8 @@
 /*.html
   Cache-Control: no-cache, no-store, must-revalidate
 
-/service-worker.js
+/
   Cache-Control: no-cache, no-store, must-revalidate
 
 /vendor/stockfish/*
-  Cache-Control: no-cache
+  Cache-Control: public, max-age=604800

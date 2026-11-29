@@ -29,7 +29,7 @@ function parseBestMove(line: string): EngineMove | null {
   };
 }
 
-/** Runs the bundled Stockfish single-threaded WASM engine in a browser worker. */
+/** Runs the bundled single-threaded Stockfish WASM engine in a browser worker. */
 export class StockfishEngine {
   private readonly worker: Worker;
   private readonly readyPromise: Promise<void>;
@@ -37,6 +37,7 @@ export class StockfishEngine {
   private readyReject: ((error: Error) => void) | null = null;
   private readyState: "loading" | "ready" | "failed" | "disposed" = "loading";
   private pendingSearch: PendingSearch | null = null;
+  private skillLevel: number | null = null;
 
   constructor() {
     const workerUrl = new URL("/vendor/stockfish/stockfish-19-lite-single.js", window.location.origin);
@@ -60,10 +61,16 @@ export class StockfishEngine {
     this.worker.postMessage("ucinewgame");
   }
 
-  async search(fen: string, depth: number): Promise<EngineMove | null> {
+  async search(fen: string, depth: number, skill?: number): Promise<EngineMove | null> {
     await this.readyPromise;
     if (this.readyState !== "ready") throw new Error("Stockfish is not available.");
     if (this.pendingSearch) throw new Error("Stockfish is already calculating a move.");
+
+    const wantedSkill = typeof skill === "number" ? Math.max(0, Math.min(20, Math.round(skill))) : null;
+    if (wantedSkill !== this.skillLevel) {
+      this.skillLevel = wantedSkill;
+      this.worker.postMessage(`setoption name Skill Level value ${wantedSkill ?? 20}`);
+    }
 
     let resolveSearch!: (move: EngineMove | null) => void;
     let rejectSearch!: (error: Error) => void;
@@ -71,14 +78,10 @@ export class StockfishEngine {
       resolveSearch = resolve;
       rejectSearch = reject;
     });
-    this.pendingSearch = {
-      cancelled: false,
-      promise,
-      resolve: resolveSearch,
-      reject: rejectSearch,
-    };
+    this.pendingSearch = { cancelled: false, promise, resolve: resolveSearch, reject: rejectSearch };
 
     try {
+      this.worker.postMessage("setoption name UCI_LimitStrength value false");
       this.worker.postMessage(`position fen ${fen}`);
       this.worker.postMessage(`go depth ${Math.max(1, Math.floor(depth))}`);
     } catch (error) {
@@ -117,7 +120,9 @@ export class StockfishEngine {
 
     if (line === "uciok") {
       this.worker.postMessage("setoption name Threads value 1");
-      this.worker.postMessage("setoption name Hash value 32");
+      this.worker.postMessage("setoption name Hash value 48");
+      this.worker.postMessage("setoption name Skill Level value 20");
+      this.skillLevel = 20;
       this.worker.postMessage("isready");
       return;
     }

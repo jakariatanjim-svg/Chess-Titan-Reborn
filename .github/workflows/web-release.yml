@@ -1,0 +1,117 @@
+# Creates the next version, the tag and the GitHub Release for the website, then
+# builds the site and uploads its zip into that release in the same run.
+# It does not deploy anywhere: hosting is handled outside this repository.
+name: Web — Release (Primary)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_override:
+        description: "Optional version override: 4.2 (X.Y) or 4.2.0 (switches to X.Y.Z)"
+        required: false
+        type: string
+      confirm_non_default_branch:
+        description: "I confirm this release runs from a branch other than the default branch"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+# Releases must never cancel or overlap each other.
+concurrency:
+  group: web-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag, release and upload the web build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out source with tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require the default branch
+        if: github.ref_name != github.event.repository.default_branch && inputs.confirm_non_default_branch != true
+        run: |
+          echo "::error::Releases run on the default branch (${{ github.event.repository.default_branch }}). Switch to it, or tick the confirmation box to release this branch deliberately."
+          exit 1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Calculate the next version
+        id: version
+        env:
+          INPUT_OVERRIDE: ${{ inputs.version_override }}
+        run: node scripts/next-version.mjs
+
+      - name: Typecheck and build
+        run: npm run build
+
+      - name: Package the site
+        id: package
+        env:
+          REPO: ${{ github.event.repository.name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          asset="${REPO}-v${VERSION}-web.zip"
+          # Keep the layout Pages expects: _headers and _redirects at the archive root.
+          (cd dist && zip -qr "../${asset}" .)
+          echo "asset=${asset}" >> "$GITHUB_OUTPUT"
+
+      - name: Create the tag on the built commit
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag "${TAG}" "${GITHUB_SHA}"
+          git push origin "${TAG}"
+
+      - name: Create the release and upload the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.event.repository.name }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ASSET: ${{ steps.package.outputs.asset }}
+        run: |
+          gh release create "${TAG}" \
+            --target "${GITHUB_SHA}" \
+            --title "${REPO} — v${VERSION}" \
+            --generate-notes \
+            --latest \
+            "${ASSET}"
+
+      - name: Explain a failed release
+        if: failure()
+        run: echo "::error::The release did not finish. If the tag was created, delete it before rerunning so the same version is not reused: git push origin --delete <tag>."
+
+      - name: Write run summary
+        if: always()
+        env:
+          BRANCH: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          WARNING: ${{ steps.version.outputs.warning }}
+        run: |
+          {
+            echo '| Branch | Version | Tag | Release link |'
+            echo '|---|---|---|---|'
+            echo "| ${BRANCH} | v${VERSION:-unavailable} | ${TAG:-none} | [release](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}) |"
+            if [ -n "${WARNING:-}" ]; then
+              echo ''
+              echo "> ${WARNING}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
